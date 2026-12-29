@@ -302,6 +302,8 @@ export function useTransactionBatchActions() {
                 ...t,
                 cleared: false,
                 reconciled: false,
+                imported_id: undefined,
+                schedule: undefined,
               })),
             );
           },
