@@ -434,6 +434,64 @@ describe('Merging success', () => {
     expect(orphanedChildren.length).toBe(0);
   });
 
+  async function insertSplit(fields: Partial<TransactionEntity>) {
+    const parent = { account: 'one', amount: 100, cleared: false, ...fields };
+    const id = await db.insertTransaction({ ...parent, is_parent: true });
+    for (const amount of [60, 40]) {
+      await db.insertTransaction({
+        ...parent,
+        amount,
+        is_child: true,
+        parent_id: id,
+      });
+    }
+    return id;
+  }
+
+  async function getSplits(parentId: string) {
+    return (await getAllTransactions()).filter(t => t.parent_id === parentId);
+  }
+
+  it('moves splits to the date and status of the imported transaction', async () => {
+    const manual = await insertSplit({ date: '2025-01-31' });
+    const imported = await db.insertTransaction({
+      account: 'one',
+      amount: 100,
+      date: '2025-02-02',
+      imported_id: 'imported_1',
+      cleared: true,
+      reconciled: true,
+    });
+
+    await mergeTransactions([{ id: manual }, { id: imported }]);
+
+    const splits = await getSplits(imported);
+    expect(splits).toHaveLength(2);
+    for (const split of splits) {
+      expect(split).toMatchObject({
+        date: 20250202,
+        cleared: 1,
+        reconciled: 1,
+      });
+    }
+  });
+
+  it('clears the splits of the kept transaction when the dropped one is cleared', async () => {
+    const split = await insertSplit({ date: '2025-01-01' });
+    const cleared = await db.insertTransaction({
+      account: 'one',
+      amount: 100,
+      date: '2025-01-02',
+      cleared: true,
+    });
+
+    await mergeTransactions([{ id: split }, { id: cleared }]);
+
+    const splits = await getSplits(split);
+    expect(splits.map(t => t.cleared)).toEqual([1, 1]);
+    expect(splits.map(t => t.date)).toEqual([20250101, 20250101]);
+  });
+
   it('transfer link is preserved on drop', async () => {
     const t1 = await db.insertTransaction({
       ...transaction1,

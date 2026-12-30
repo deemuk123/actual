@@ -142,17 +142,28 @@ export async function mergeTransactionsNoTransfer(
   const keepHasSubtransactions = keepSubtransactions.length > 0;
   const dropHasSubtransactions = dropSubtransactions.length > 0;
 
+  const cleared = keep.cleared || drop.cleared;
+  const reconciled = keep.reconciled || drop.reconciled;
+
+  // Balances and budgets are summed from the subtransactions, so they have to
+  // match the kept parent
+  const subtransactions = keepHasSubtransactions
+    ? keepSubtransactions
+    : dropSubtransactions;
+  await Promise.all(
+    subtransactions.map(sub =>
+      db.updateTransaction({
+        id: sub.id,
+        parent_id: keep.id,
+        date: keep.date,
+        cleared,
+        reconciled,
+      } as TransactionEntity),
+    ),
+  );
+
   // If keep doesn't have subtransactions but drop does, transfer them
   if (!keepHasSubtransactions && dropHasSubtransactions) {
-    // Update each subtransaction to point to the kept parent
-    await Promise.all(
-      dropSubtransactions.map(sub =>
-        db.updateTransaction({
-          id: sub.id,
-          parent_id: keep.id,
-        } as TransactionEntity),
-      ),
-    );
     // Mark keep as a parent transaction
     await db.updateTransaction({
       id: keep.id,
@@ -160,8 +171,8 @@ export async function mergeTransactionsNoTransfer(
       category: null, // Parent transactions with splits shouldn't have a category
       payee: keep.payee || drop.payee,
       notes: keep.notes || drop.notes,
-      cleared: keep.cleared || drop.cleared,
-      reconciled: keep.reconciled || drop.reconciled,
+      cleared,
+      reconciled,
       schedule: keep.schedule || drop.schedule,
     } as unknown as TransactionEntity);
   } else {
@@ -171,8 +182,8 @@ export async function mergeTransactionsNoTransfer(
       payee: keep.payee || drop.payee,
       category: keep.category || drop.category,
       notes: keep.notes || drop.notes,
-      cleared: keep.cleared || drop.cleared,
-      reconciled: keep.reconciled || drop.reconciled,
+      cleared,
+      reconciled,
       schedule: keep.schedule || drop.schedule,
     } as TransactionEntity);
   }
