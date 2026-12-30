@@ -18,6 +18,10 @@ function num(n: number | null | undefined) {
   return typeof n === 'number' ? n : 0;
 }
 
+function sumAmounts(transactions: readonly TransactionEntity[]) {
+  return transactions.reduce((total, t) => total + num(t.amount), 0);
+}
+
 function SplitTransactionError(total: number, parent: TransactionEntity) {
   const difference = num(parent.amount) - total;
 
@@ -90,17 +94,16 @@ function makeTransactionWithChildCategory<T extends GenericTransactionEntity>(
   return {
     ...parent,
     is_parent: false,
+    payee: parent.payee ?? data.payee ?? null,
     category: data.category || null,
+    error: null,
   } as unknown as T;
 }
 
 export function recalculateSplit(trans: TransactionEntity) {
   // Calculate the new total of split transactions and make sure
   // that it equals the parent amount
-  const total = (trans.subtransactions || []).reduce(
-    (acc, t) => acc + num(t.amount),
-    0,
-  );
+  const total = sumAmounts(trans.subtransactions || []);
 
   const { error: _error, ...rest } = trans;
   return {
@@ -451,13 +454,31 @@ export function makeAsNonChildTransactions(
 
   const deleteParentTransaction = remainingChildTransactions.length <= 1;
 
+  const unassignedAmount =
+    num(parentTransaction.amount) - sumAmounts(childTransactions);
+  if (deleteParentTransaction && unassignedAmount !== 0) {
+    const emptyChildTransactions = childTransactions.filter(
+      t => num(t.amount) === 0,
+    );
+    return {
+      updated: [
+        makeTransactionWithChildCategory(
+          { ...parentTransaction, amount: unassignedAmount },
+          emptyChildTransactions[0] ?? {},
+        ),
+        ...nonChildTransactionsToUpdate.filter(t => num(t.amount) !== 0),
+      ],
+      deleted: emptyChildTransactions,
+    };
+  }
+
   const updatedParentTransaction = {
     ...parentTransaction,
     ...(!deleteParentTransaction
       ? {
-          amount: remainingChildTransactions
-            .map(t => t.amount)
-            .reduce((total, amount) => total + amount, 0),
+          amount:
+            num(parentTransaction.amount) -
+            sumAmounts(childTransactionsToUpdate),
         }
       : {}),
   };

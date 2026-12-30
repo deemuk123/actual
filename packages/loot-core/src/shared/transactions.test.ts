@@ -386,6 +386,73 @@ describe('Transactions', () => {
     });
   });
 
+  test('unsplitting rows left at zero restores the original payment', () => {
+    const transactions = makeSplitTransaction(
+      { id: 't1', amount: -10000, payee: null, error: splitError(-10000) },
+      [
+        { id: 't2', amount: 0, payee: 'payee1', category: 'cat1' },
+        { id: 't3', amount: 0, payee: 'payee1', category: 'cat1' },
+      ],
+    );
+
+    const result = makeAsNonChildTransactions(
+      transactions.slice(1),
+      transactions,
+    );
+
+    expect(result.updated).toEqual([
+      expect.objectContaining({
+        id: 't1',
+        amount: -10000,
+        is_parent: false,
+        payee: 'payee1',
+        category: 'cat1',
+        error: null,
+      }),
+    ]);
+    expect(result.deleted.map(t => t.id)).toEqual(['t2', 't3']);
+  });
+
+  test.each([
+    { amounts: [-6000, 0], expected: [-4000, -6000] },
+    { amounts: [-6000, -3000], expected: [-1000, -6000, -3000] },
+    { amounts: [-6000, -4000], expected: [-6000, -4000] },
+  ])(
+    'unsplitting $amounts keeps the full amount of the payment',
+    ({ amounts, expected }) => {
+      const transactions = makeSplitTransaction(
+        { id: 't1', amount: -10000 },
+        amounts.map((amount, i) => ({ id: `child${i}`, amount })),
+      );
+
+      const { updated } = makeAsNonChildTransactions(
+        transactions.slice(1),
+        transactions,
+      );
+
+      expect(updated.map(t => t.amount)).toEqual(expected);
+      expect(updated.some(t => t.is_parent || t.is_child)).toBe(false);
+    },
+  );
+
+  test('unsplitting one row leaves the unassigned amount on the split', () => {
+    const transactions = makeSplitTransaction({ id: 't1', amount: -10000 }, [
+      { id: 't2', amount: -6000 },
+      { id: 't3', amount: 0 },
+      { id: 't4', amount: 0 },
+    ]);
+
+    const { updated } = makeAsNonChildTransactions(
+      [transactions[1]],
+      transactions,
+    );
+
+    expect(updated).toEqual([
+      expect.objectContaining({ id: 't1', amount: -4000, is_parent: true }),
+      expect.objectContaining({ id: 't2', amount: -6000, is_child: false }),
+    ]);
+  });
+
   test('converting a simple transaction into a split stamps children with the parent account (#8207)', () => {
     const transactions = [
       makeTransaction({ amount: 2001 }),
